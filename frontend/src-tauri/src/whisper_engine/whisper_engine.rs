@@ -308,12 +308,6 @@ impl WhisperEngine {
                 // PERFORMANCE OPTIMIZATION: Use comprehensive hardware profile for optimal GPU configuration
                 let hardware_profile = crate::audio::HardwareProfile::detect();
                 let adaptive_config = hardware_profile.get_whisper_config();
-                let accent_settings = crate::get_accent_robust_settings_internal();
-                let beam_size = if accent_settings.accent_robust_mode {
-                    adaptive_config.beam_size.max(8)
-                } else {
-                    adaptive_config.beam_size
-                };
                 let acceleration = whisper_context_acceleration_for(
                     WhisperCompiledBackend::current(),
                     hardware_profile.gpu_type,
@@ -564,6 +558,12 @@ impl WhisperEngine {
         // Get adaptive configuration based on hardware
         let hardware_profile = crate::audio::HardwareProfile::detect();
         let adaptive_config = hardware_profile.get_whisper_config();
+        let accent_settings = crate::get_accent_robust_settings_internal();
+        let beam_size = if accent_settings.accent_robust_mode {
+            adaptive_config.beam_size.max(8)
+        } else {
+            adaptive_config.beam_size
+        };
 
         // ADAPTIVE parameters - optimized for current hardware
         let mut params = FullParams::new(SamplingStrategy::BeamSearch {
