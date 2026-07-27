@@ -140,7 +140,9 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('primaryLanguage');
-      return saved || 'auto';
+      if (saved) return saved;
+      const browserLang = navigator.language?.split('-')[0]?.toLowerCase();
+      return browserLang && browserLang.length === 2 ? browserLang : 'auto';
     }
     return 'auto';
   });

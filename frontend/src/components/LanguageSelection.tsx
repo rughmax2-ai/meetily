@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { invoke } from '@tauri-apps/api/core';
 
 export interface Language {
   code: string;
@@ -121,6 +122,19 @@ interface LanguageSelectionProps {
   provider?: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
 }
 
+interface PronunciationCorrection {
+  from: string;
+  to: string;
+}
+
+interface AccentRobustSettings {
+  accent_robust_mode: boolean;
+  noise_suppression_strength: 'off' | 'low' | 'medium' | 'high';
+  language_lock: boolean;
+  correction_dictionary_enabled: boolean;
+  correction_dictionary: PronunciationCorrection[];
+}
+
 export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
@@ -129,6 +143,55 @@ export function LanguageSelection({
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
+  const [accentSettings, setAccentSettings] = useState<AccentRobustSettings>({
+    accent_robust_mode: false,
+    noise_suppression_strength: 'medium',
+    language_lock: false,
+    correction_dictionary_enabled: true,
+    correction_dictionary: [],
+  });
+  const [dictionaryText, setDictionaryText] = useState('');
+
+  useEffect(() => {
+    const loadAccentSettings = async () => {
+      try {
+        const settings = await invoke<AccentRobustSettings>('get_accent_robust_settings');
+        setAccentSettings(settings);
+        setDictionaryText(
+          settings.correction_dictionary
+            .map((entry) => `${entry.from} => ${entry.to}`)
+            .join('\n')
+        );
+      } catch (error) {
+        console.error('Failed to load accent robust settings:', error);
+      }
+    };
+
+    loadAccentSettings();
+  }, []);
+
+  const parseDictionary = (text: string): PronunciationCorrection[] => {
+    return text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.split('=>').map((part) => part.trim()))
+      .filter((parts): parts is [string, string] => parts.length === 2 && !!parts[0] && !!parts[1])
+      .map(([from, to]) => ({ from, to }));
+  };
+
+  const saveAccentSettings = async (next: AccentRobustSettings, showSuccess = false) => {
+    try {
+      await invoke('set_accent_robust_settings', { settings: next });
+      setAccentSettings(next);
+      if (showSuccess) {
+        toast.success('Accent-robust settings saved');
+      }
+    } catch (error) {
+      console.error('Failed to save accent robust settings:', error);
+      toast.error('Failed to save accent-robust settings');
+    }
+  };
 
   // Parakeet only supports auto-detection (doesn't support manual language selection)
   const isParakeet = provider === 'parakeet';
@@ -227,6 +290,104 @@ export function LanguageSelection({
               Transcription will be optimized for <strong>{selectedLanguageName}</strong>
             </p>
           )}
+        </div>
+
+        <div className="mt-4 border rounded-md p-3 space-y-3 bg-gray-50">
+          <p className="text-sm font-medium text-gray-900">Accent-Robust Transcription Mode</p>
+
+          <label className="flex items-center justify-between text-sm text-gray-700 gap-3">
+            <span>Enable accent-robust conditioning</span>
+            <input
+              type="checkbox"
+              checked={accentSettings.accent_robust_mode}
+              disabled={disabled}
+              onChange={(e) =>
+                saveAccentSettings({
+                  ...accentSettings,
+                  accent_robust_mode: e.target.checked,
+                })
+              }
+            />
+          </label>
+
+          <label className="flex items-center justify-between text-sm text-gray-700 gap-3">
+            <span>Language lock (use explicit language instead of auto)</span>
+            <input
+              type="checkbox"
+              checked={accentSettings.language_lock}
+              disabled={disabled}
+              onChange={(e) =>
+                saveAccentSettings({
+                  ...accentSettings,
+                  language_lock: e.target.checked,
+                })
+              }
+            />
+          </label>
+
+          <label className="block text-sm text-gray-700">
+            <span className="block mb-1">Noise suppression strength</span>
+            <select
+              value={accentSettings.noise_suppression_strength}
+              disabled={disabled}
+              onChange={(e) =>
+                saveAccentSettings({
+                  ...accentSettings,
+                  noise_suppression_strength: e.target.value as AccentRobustSettings['noise_suppression_strength'],
+                })
+              }
+              className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+            >
+              <option value="off">Off</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+
+          <label className="flex items-center justify-between text-sm text-gray-700 gap-3">
+            <span>Enable correction dictionary</span>
+            <input
+              type="checkbox"
+              checked={accentSettings.correction_dictionary_enabled}
+              disabled={disabled}
+              onChange={(e) =>
+                saveAccentSettings({
+                  ...accentSettings,
+                  correction_dictionary_enabled: e.target.checked,
+                })
+              }
+            />
+          </label>
+
+          <div>
+            <p className="text-xs text-gray-600 mb-1">Correction dictionary (one rule per line: <code>from =&gt; to</code>)</p>
+            <textarea
+              value={dictionaryText}
+              disabled={disabled}
+              onChange={(e) => setDictionaryText(e.target.value)}
+              className="w-full min-h-24 px-3 py-2 text-xs bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="exampel => example"
+            />
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  saveAccentSettings(
+                    {
+                      ...accentSettings,
+                      correction_dictionary: parseDictionary(dictionaryText),
+                    },
+                    true
+                  )
+                }
+                className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
+              >
+                Save Dictionary
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
