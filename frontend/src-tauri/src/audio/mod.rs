@@ -51,6 +51,10 @@ pub mod retranscription;
 // Import module (import external audio files as new meetings)
 pub mod import;
 
+// Voice modulation (accent-shaping) scaffold. Disabled by default; safe to
+// leave wired in — the default profile is bit-identical passthrough.
+pub mod voice_modulation;
+
 pub use devices::{
     default_input_device, default_output_device, get_device_and_config, list_audio_devices,
     parse_audio_device, trigger_audio_permission,

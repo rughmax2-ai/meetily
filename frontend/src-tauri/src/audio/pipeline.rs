@@ -12,6 +12,7 @@ use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
 use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
 use super::vad::{ContinuousVadProcessor};
+use super::voice_modulation::VoiceModulator;
 
 /// Ring buffer for synchronized audio mixing
 /// Accumulates samples from mic and system streams until we have aligned windows
@@ -694,6 +695,10 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    // Optional voice modulation (accent-shaping) processor. When present and
+    // its config is enabled, mic chunks are passed through it before mixing.
+    // When None, disabled, or bypassed, mic audio is used unchanged.
+    voice_modulator: Option<Arc<VoiceModulator>>,
 }
 
 impl AudioPipeline {
@@ -760,6 +765,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            voice_modulator: None,  // Will be set by manager when configured
         }
     }
 
@@ -817,7 +823,27 @@ impl AudioPipeline {
                     // STEP 1: Add raw audio to ring buffer for mixing
                     // Microphone audio is already normalized at capture level (AudioCapture)
                     // System audio remains raw
-                    self.ring_buffer.add_samples(chunk.device_type.clone(), chunk.data);
+                    //
+                    // VOICE MODULATION HOOK: If configured, mic chunks are
+                    // passed through the accent-shaping processor first. On
+                    // any bypass/error the raw samples are used unchanged, so
+                    // this is safe to leave enabled with a passthrough profile.
+                    let mut chunk = chunk;
+                    if matches!(chunk.device_type, DeviceType::Microphone) {
+                        if let Some(modulator) = self.voice_modulator.clone() {
+                            let cid = chunk.chunk_id;
+                            let sr = chunk.sample_rate;
+                            let outcome = modulator
+                                .process_mic_chunk(cid, &chunk.data, sr)
+                                .await;
+                            if outcome.modulated {
+                                chunk.data = outcome.samples;
+                            }
+                        }
+                    }
+                    let chunk_timestamp = chunk.timestamp;
+                    let chunk_device_type = chunk.device_type.clone();
+                    self.ring_buffer.add_samples(chunk_device_type, chunk.data);
 
                     // STEP 2: Mix audio in fixed windows when both streams have sufficient data
                     while self.ring_buffer.can_mix() {
@@ -870,7 +896,7 @@ impl AudioPipeline {
                                 let recording_chunk = AudioChunk {
                                     data: mixed_with_gain.clone(),
                                     sample_rate: self.sample_rate,
-                                    timestamp: chunk.timestamp,
+                                    timestamp: chunk_timestamp,
                                     chunk_id: self.chunk_id_counter,
                                     device_type: DeviceType::Microphone,  // Mixed audio
                                 };
@@ -944,6 +970,7 @@ impl AudioPipeline {
 pub struct AudioPipelineManager {
     pipeline_handle: Option<JoinHandle<Result<()>>>,
     audio_sender: Option<mpsc::UnboundedSender<AudioChunk>>,
+    voice_modulator: Option<Arc<VoiceModulator>>,
 }
 
 impl AudioPipelineManager {
@@ -951,7 +978,15 @@ impl AudioPipelineManager {
         Self {
             pipeline_handle: None,
             audio_sender: None,
+            voice_modulator: None,
         }
+    }
+
+    /// Attach a voice-modulation processor. Safe to call before `start`.
+    /// Pipeline behavior is unchanged when this is `None` or when the
+    /// modulator's config is disabled.
+    pub fn set_voice_modulator(&mut self, modulator: Option<Arc<VoiceModulator>>) {
+        self.voice_modulator = modulator;
     }
 
     /// Start the audio pipeline with device information for adaptive buffering
@@ -994,6 +1029,10 @@ impl AudioPipelineManager {
         // CRITICAL FIX: Connect recording sender to receive pre-mixed audio
         // This ensures both mic AND system audio are captured in recordings
         pipeline.recording_sender_for_mixed = recording_sender;
+
+        // Attach voice modulator (may be None; pipeline treats None as
+        // "no modulation, forward mic audio unchanged").
+        pipeline.voice_modulator = self.voice_modulator.clone();
 
         let handle = tokio::spawn(async move {
             pipeline.run().await

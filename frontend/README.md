@@ -171,6 +171,34 @@ For build and acceleration details, see:
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
 
+## Voice Modulation (Experimental)
+
+Meetily includes a scaffold for real-time, on-device voice modulation aimed at
+softening the perceived accent of Filipino/Tagalog bilingual speakers when they
+speak English.
+
+**Current status.** No accent-conversion model ships with the app. The scaffold
+provides the trait, config, persistence, telemetry, and Tauri command surface
+so that a real backend can be dropped in behind a stable interface once
+low-latency accent conversion is viable. Until then, selecting the Filipino
+English profile is silently bypassed and mic audio is passed through unchanged.
+
+**Design principles.**
+
+- Off by default. Never enabled implicitly.
+- Local-only. No cloud calls; models must be user-provided or shipped as
+  optional bundles similar to Whisper models.
+- Applies to the microphone stream only, never to system/remote-speaker audio.
+- Recording and transcription routing are independently configurable.
+- Auto-bypass on latency budget overruns or processor errors — the mic path
+  never drops audio because of modulation.
+
+Rust module: `src-tauri/src/audio/voice_modulation/`. Tauri commands:
+`get_voice_modulation_config`, `set_voice_modulation_config`,
+`list_voice_modulation_profiles`, `get_voice_modulation_metrics`. Events:
+`voice-modulation-status`, `voice-modulation-latency`,
+`voice-modulation-bypassed`.
+
 ## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.

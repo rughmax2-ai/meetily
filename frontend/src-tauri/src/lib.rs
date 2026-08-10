@@ -416,6 +416,7 @@ pub fn run() {
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
         .manage(audio::init_system_audio_state())
+        .manage(audio::voice_modulation::commands::VoiceModulationState::new_disabled())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
             log::info!("Application setup complete");
@@ -748,6 +749,11 @@ pub fn run() {
             audio::import::start_import_audio_command,
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
+            // Voice modulation (accent-shaping) scaffold
+            audio::voice_modulation::commands::get_voice_modulation_config,
+            audio::voice_modulation::commands::set_voice_modulation_config,
+            audio::voice_modulation::commands::list_voice_modulation_profiles,
+            audio::voice_modulation::commands::get_voice_modulation_metrics,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
